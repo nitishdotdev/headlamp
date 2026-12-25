@@ -1,0 +1,59 @@
+name: PR 9851 isolated validation
+on:
+  push:
+    branches: [validation/pr-9851]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: |
+          node -v
+          npm -v
+          npm ci --no-audit --no-fund
+          cd frontend
+          npm ci --no-audit --no-fund
+      - name: Verify exact PR tree
+        run: |
+          git diff --exit-code d21e7fa388918393c3dd5263223b7208992a2939 -- frontend
+      - name: ProjectList tests
+        working-directory: frontend
+        run: npm run test -- --run src/components/project/ProjectList.test.tsx --maxWorkers=1
+      - name: Verify regression fails with original production code
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=frontend/src/components/project/ProjectList.tsx
+          cp "$f" "$RUNNER_TEMP/ProjectList.fixed.tsx"
+          trap 'cp "$RUNNER_TEMP/ProjectList.fixed.tsx" "$f"' EXIT
+          git show fe28ef0da8e58a89d9f91e9b9389ad13c1e532f2:"$f" > "$f"
+          set +e
+          (cd frontend && npm run test -- --run src/components/project/ProjectList.test.tsx -t 'updates project table headers when the language changes' --maxWorkers=1) 2>&1 | tee "$RUNNER_TEMP/baseline.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -ne 0
+          grep -F 'updates project table headers when the language changes' "$RUNNER_TEMP/baseline.log"
+          grep -E 'Unable to find an element with the text: Nom du projet|TestingLibraryElementError.*Nom du projet' "$RUNNER_TEMP/baseline.log"
+      - name: Lint and formatting
+        if: always()
+        working-directory: frontend
+        run: npm run ci-lint
+      - name: Type checking
+        if: always()
+        working-directory: frontend
+        run: npm run tsc
+      - name: Whitespace and unchanged PR source
+        if: always()
+        run: |
+          git diff --check fe28ef0da8e58a89d9f91e9b9389ad13c1e532f2 d21e7fa388918393c3dd5263223b7208992a2939
+          git diff --exit-code d21e7fa388918393c3dd5263223b7208992a2939 -- frontend
